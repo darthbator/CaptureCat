@@ -1,6 +1,7 @@
 <div align="center">
-!(docs/CaptureCatExample.png)
+<img src="docs/CaptureCatExample.png" width = 1200 alt="Mantle debug view">
 </div>
+
 ## 1. Prepare the server
 
 - A Linux machine with **Docker Engine** and the **Compose plugin** (`docker compose version` should work).
