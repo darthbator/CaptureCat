@@ -1,3 +1,6 @@
+<div align="center">
+!(docs/CaptureCatExample.png)
+</div>
 ## 1. Prepare the server
 
 - A Linux machine with **Docker Engine** and the **Compose plugin** (`docker compose version` should work).
