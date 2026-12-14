@@ -11,7 +11,12 @@ import {
   clusterPositions,
   contentRect,
   defaultDurationMs,
+  DRIVE_SCOPE,
+  driveCreateInput,
   elementPointToNormalized,
+  hasDriveScope,
+  isDriveVideoMime,
+  posterSizedThumbnail,
   formatTimecode,
   GiB,
   isActiveAt,
@@ -151,5 +156,35 @@ describe("schemas", () => {
     expect(annotationCreateInput.safeParse({ ...ok, x: 1.5 }).success).toBe(false);
     expect(annotationCreateInput.safeParse({ ...ok, endMs: 1100 }).success).toBe(false);
     expect(annotationCreateInput.safeParse({ ...ok, body: "   " }).success).toBe(false);
+  });
+});
+
+describe("drive source", () => {
+  it("accepts only browser-playable video mime types", () => {
+    expect(isDriveVideoMime("video/mp4")).toBe(true);
+    expect(isDriveVideoMime("video/webm")).toBe(true);
+    expect(isDriveVideoMime("text/html")).toBe(false);
+    expect(isDriveVideoMime("video/x-matroska")).toBe(false);
+    expect(isDriveVideoMime(null)).toBe(false);
+  });
+
+  it("validates Drive file ids", () => {
+    expect(driveCreateInput.safeParse({ fileId: "1AbC-dEf_GhIjKlMnOp" }).success).toBe(true);
+    expect(driveCreateInput.safeParse({ fileId: "../../etc/passwd" }).success).toBe(false);
+    expect(driveCreateInput.safeParse({ fileId: "abc?alt=media" }).success).toBe(false);
+    expect(driveCreateInput.safeParse({ fileId: "short" }).success).toBe(false);
+  });
+
+  it("detects the drive.file scope in stored scope strings", () => {
+    expect(hasDriveScope(`openid,email,profile,${DRIVE_SCOPE}`)).toBe(true);
+    expect(hasDriveScope(`openid email ${DRIVE_SCOPE}`)).toBe(true);
+    expect(hasDriveScope("openid,email,profile")).toBe(false);
+    expect(hasDriveScope(`${DRIVE_SCOPE}.readonly`)).toBe(false);
+    expect(hasDriveScope(null)).toBe(false);
+  });
+
+  it("asks for a larger thumbnail only when the link has a size suffix", () => {
+    expect(posterSizedThumbnail("https://lh3.googleusercontent.com/abc=s220")).toBe("https://lh3.googleusercontent.com/abc=s1280");
+    expect(posterSizedThumbnail("https://lh3.googleusercontent.com/abc")).toBe("https://lh3.googleusercontent.com/abc");
   });
 });

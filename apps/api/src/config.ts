@@ -32,6 +32,13 @@ const env = z
     INGEST_HOST: z.string().optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    /** Google Drive source: Picker API key (browser key, restrict it to BASE_URL) + Cloud project number. */
+    GOOGLE_PICKER_API_KEY: z.string().optional(),
+    GOOGLE_APP_ID: z.string().optional(),
+    /** Development only: serve Drive from a local mock (.dev/mock-drive) instead of Google. */
+    DRIVE_MOCK: bool,
+    /** Concurrent Drive streams one viewer may hold open through the proxy. */
+    DRIVE_MAX_STREAMS_PER_USER: z.coerce.number().int().positive().default(6),
     GITHUB_CLIENT_ID: z.string().optional(),
     GITHUB_CLIENT_SECRET: z.string().optional(),
     TWITCH_CLIENT_ID: z.string().optional(),
@@ -68,6 +75,17 @@ export const config = {
     discord: pair(env.DISCORD_CLIENT_ID, env.DISCORD_CLIENT_SECRET),
   },
   mockOidcDiscoveryUrl: env.MOCK_OIDC_DISCOVERY_URL,
+  drive: {
+    mock: env.DRIVE_MOCK,
+    /** Real Drive needs Google sign-in configured plus the Picker key and app id. */
+    enabled:
+      env.DRIVE_MOCK ||
+      Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_PICKER_API_KEY && env.GOOGLE_APP_ID),
+    pickerApiKey: env.GOOGLE_PICKER_API_KEY ?? null,
+    appId: env.GOOGLE_APP_ID ?? null,
+    apiBase: env.DRIVE_MOCK ? `http://127.0.0.1:${env.PORT}/api/dev/mock-drive` : "https://www.googleapis.com",
+    maxStreamsPerUser: env.DRIVE_MAX_STREAMS_PER_USER,
+  },
 };
 
 function pair(clientId?: string, clientSecret?: string) {
@@ -82,6 +100,9 @@ export function assertSafeConfig(): void {
   if (config.isProduction && config.authSecret.startsWith("dev-only")) {
     throw new Error("Refusing to start: set BETTER_AUTH_SECRET in production.");
   }
+  if (config.drive.mock && (config.isProduction || !config.devLogin)) {
+    throw new Error("Refusing to start: DRIVE_MOCK=1 is development-only (needs DEV_LOGIN=1, not production).");
+  }
   if (config.isProduction && config.mediamtx.secret.startsWith("dev-")) {
     throw new Error("Refusing to start: set MEDIAMTX_SECRET in production.");
   }
@@ -91,4 +112,6 @@ export const paths = {
   uploads: path.join(config.dataDir, "uploads"),
   media: path.join(config.dataDir, "media"),
   recordings: path.join(config.dataDir, "recordings"),
+  /** DRIVE_MOCK only: <fileId>.json (Drive metadata) + <fileId>.bin (content). */
+  mockDrive: path.join(config.dataDir, "mock-drive"),
 };

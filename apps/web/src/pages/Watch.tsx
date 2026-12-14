@@ -83,6 +83,7 @@ function VideoDetails({ v }: { v: VideoDto }) {
               <span>{v.status === "live" ? `live since ${timeAgo(v.startedAt)}` : timeAgo(v.publishedAt ?? v.createdAt)}</span>
               {v.can.manage && <StatusBadge v={v} />}
               {v.source === "live" && v.status !== "live" && <Badge>recorded live</Badge>}
+              {v.source === "drive" && <Badge>Google Drive</Badge>}
             </div>
             {v.description && <p className="mt-3 text-sm whitespace-pre-wrap break-words">{v.description}</p>}
           </>
@@ -94,7 +95,15 @@ function VideoDetails({ v }: { v: VideoDto }) {
           <div className="text-sm font-semibold">Owner controls</div>
           <div className="flex flex-wrap gap-2">
             {v.visibility === "private" ? (
-              <Button variant="primary" disabled={update.isPending} onClick={() => update.mutate({ id: v.id, visibility: "public" })}>
+              <Button
+                variant="primary"
+                disabled={update.isPending}
+                onClick={() =>
+                  (v.source !== "drive" ||
+                    confirm("Publishing streams this Google Drive file to every signed-in Capture Cat user, even if it isn't shared in Drive. Publish?")) &&
+                  update.mutate({ id: v.id, visibility: "public" })
+                }
+              >
                 Publish
               </Button>
             ) : (
@@ -117,6 +126,7 @@ function VideoDetails({ v }: { v: VideoDto }) {
               ? "Public: in the feed. Any signed-in user can watch and annotate."
               : "Private: only you can see and annotate it."}
             {v.sizeBytes > 0 && ` Uses ${formatBytes(v.sizeBytes)} of your storage.`}
+            {v.source === "drive" && " Streamed from your Google Drive; deleting it here leaves the Drive file alone."}
           </p>
           {v.status === "live" && (
             <p className="text-xs text-muted">

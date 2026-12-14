@@ -45,5 +45,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/public-config", async () => ({
     providers: enabledProviders,
     devLogin: config.devLogin,
+    // Google Drive source. The Picker key is a browser key by design (restrict it to BASE_URL).
+    drive: config.drive.enabled
+      ? { mock: config.drive.mock, pickerApiKey: config.drive.pickerApiKey, appId: config.drive.appId }
+      : null,
   }));
 }

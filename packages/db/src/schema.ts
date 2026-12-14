@@ -114,7 +114,7 @@ export const video = pgTable(
     channelId: text("channel_id"),
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
-    source: text("source").notNull(), // live | upload
+    source: text("source").notNull(), // live | upload | drive
     status: text("status").notNull(), // live | processing | ready | failed
     visibility: text("visibility").notNull().default("private"), // private | public
     publishedAt: ts("published_at"),
@@ -129,6 +129,10 @@ export const video = pgTable(
     /** Original upload path while it still exists (deleted after successful processing). */
     sourcePath: text("source_path"),
     hasThumbnails: boolean("has_thumbnails").notNull().default(false),
+    /** source = drive: the owner's Drive file, streamed through /media/<id>/file, never stored. */
+    driveFileId: text("drive_file_id"),
+    /** source = drive: a whitelisted video mime type, always sent as the proxy's Content-Type. */
+    driveMimeType: text("drive_mime_type"),
     progress: real("progress"),
     error: text("error"),
     annotationCount: integer("annotation_count").notNull().default(0),

@@ -32,9 +32,12 @@ const devLoginPlugin = (): BetterAuthPlugin => ({
   },
 });
 
-const socialProviders: Record<string, { clientId: string; clientSecret: string }> = {};
+const socialProviders: Record<string, { clientId: string; clientSecret: string; accessType?: "offline" }> = {};
 for (const [name, creds] of Object.entries(config.providers)) {
-  if (creds) socialProviders[name] = creds;
+  if (!creds) continue;
+  // Google: request a refresh token so the Drive proxy can stream an owner's file while
+  // they're offline. Drive access itself is only granted later, via linkSocial (drive.file).
+  socialProviders[name] = name === "google" ? { ...creds, accessType: "offline" } : creds;
 }
 
 export const auth = betterAuth({
@@ -49,6 +52,9 @@ export const auth = betterAuth({
   socialProviders,
   account: {
     accountLinking: { enabled: true, trustedProviders: ["google", "github"] },
+    // Provider tokens (incl. Google Drive refresh tokens) are encrypted at rest with the
+    // auth secret. Rows written before this was enabled are still read as plain text.
+    encryptOAuthTokens: true,
   },
   user: {
     additionalFields: {

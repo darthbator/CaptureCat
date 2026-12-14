@@ -47,6 +47,8 @@ export const authClient = createAuthClient({
 export interface PublicConfig {
   providers: string[];
   devLogin: boolean;
+  /** Google Drive source; null when the server hasn't enabled it. */
+  drive: { mock: boolean; pickerApiKey: string | null; appId: string | null } | null;
 }
 
 export async function fetchPublicConfig(): Promise<PublicConfig> {

@@ -21,7 +21,7 @@ export const ANNOTATION_RATE_LIMIT = { max: 10, windowMs: 10_000 };
 export const VIDEO_STATUSES = ["live", "processing", "ready", "failed"] as const;
 export const VISIBILITIES = ["private", "public"] as const;
 export const ROLES = ["user", "admin"] as const;
-export const VIDEO_SOURCES = ["live", "upload"] as const;
+export const VIDEO_SOURCES = ["live", "upload", "drive"] as const;
 
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];
 export type Visibility = (typeof VISIBILITIES)[number];

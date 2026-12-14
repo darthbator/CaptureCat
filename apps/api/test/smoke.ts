@@ -289,6 +289,76 @@ check("partial recording kept", kicked.status === "ready" && kicked.durationMs >
 await alice.mutate("videos.delete", { id: kicked.id });
 await admin.mutate("admin.setQuota", { userId: "dev-alice", quotaBytes: meNow.quotaBytes });
 
+console.log("Google Drive source (mock Drive)");
+const publicCfg = (await (await anon.req("GET", "/api/public-config")).json()) as { drive?: { mock?: boolean } | null };
+if (!publicCfg.drive?.mock) {
+  console.log("  - skipped: start the dev stack with DRIVE_MOCK=1 (the default for `pnpm dev`)");
+} else {
+  const driveDir = path.join(process.env.SMOKE_DATA_DIR ?? path.join(tmp, "..", "data"), "mock-drive");
+  await mkdir(driveDir, { recursive: true });
+  const put = async (id: string, meta: object, bytes?: Buffer | string) => {
+    await writeFile(path.join(driveDir, `${id}.json`), JSON.stringify(meta));
+    if (bytes !== undefined) await writeFile(path.join(driveDir, `${id}.bin`), bytes);
+  };
+  const clipBytes = await readFile(mp4);
+  const clipId = "smokeDriveClip01";
+  await put(clipId, { name: "Drive Clip.mp4", mimeType: "video/mp4", size: String(clipBytes.length), videoMediaMetadata: { width: 1280, height: 720, durationMillis: "8000" } }, clipBytes);
+  await runFfmpeg(["-y", "-i", mp4, "-frames:v", "1", "-vf", "scale=320:-2", path.join(driveDir, `${clipId}.jpg`)]);
+  await put("smokeDriveHtml01", { name: "page.html", mimeType: "text/html" }, "<script>alert(1)</script>");
+  await put("smokeDriveLies01", { name: "lies.mp4", mimeType: "video/mp4" }, "<html><script>alert(document.cookie)</script></html>");
+  await put("smokeDriveDeny01", { name: "theirs.mp4", mimeType: "video/mp4", forbidden: true });
+  await put("smokeDriveGone01", { name: "gone.mp4", mimeType: "video/mp4" }, clipBytes);
+
+  check("drive status: enabled + connected", (await alice.query("drive.status")).data?.connected === true);
+  check("non-video Drive file refused", (await alice.mutate("drive.addVideo", { fileId: "smokeDriveHtml01" })).status === 400);
+  check("Drive file the user can't access refused", (await alice.mutate("drive.addVideo", { fileId: "smokeDriveDeny01" })).status === 400);
+  check("malformed file id refused", (await alice.mutate("drive.addVideo", { fileId: "../../etc/passwd" })).status === 400);
+  const usedBeforeDrive = (await alice.query("me")).data.usedBytes as number;
+  const added = await alice.mutate("drive.addVideo", { fileId: clipId });
+  check("Drive video added", added.status === 200 && !!added.data?.id, added.error);
+  const dv = (await alice.query("videos.get", { id: added.data?.id })).data;
+  check("Drive video: ready, private, no HLS, file URL", dv?.source === "drive" && dv.status === "ready" && dv.visibility === "private" && !dv.urls.hls && !!dv.urls.file, dv?.urls);
+  check("Drive video: metadata from Drive", dv?.durationMs === 8000 && dv.width === 1280 && dv.title === "Drive Clip", dv);
+  check("Drive video uses no quota", (await alice.query("me")).data.usedBytes === usedBeforeDrive);
+  check("adding the same file again returns the same video", (await alice.mutate("drive.addVideo", { fileId: clipId })).data?.id === dv?.id);
+
+  const ranged = await alice.req("GET", dv.urls.file, undefined, { range: "bytes=0-99" });
+  const rangedBody = Buffer.from(await ranged.arrayBuffer());
+  check("Range request → 206 with Drive's bytes", ranged.status === 206 && rangedBody.equals(clipBytes.subarray(0, 100)), ranged.status);
+  check("Content-Range passed through", ranged.headers.get("content-range") === `bytes 0-99/${clipBytes.length}`, ranged.headers.get("content-range"));
+  check("Content-Type forced to stored video type (Drive's text/html dropped)", ranged.headers.get("content-type") === "video/mp4", ranged.headers.get("content-type"));
+  check("nosniff + sandbox CSP set", ranged.headers.get("x-content-type-options") === "nosniff" && /sandbox/.test(ranged.headers.get("content-security-policy") ?? ""));
+  check("Drive's Set-Cookie not forwarded", ranged.headers.getSetCookie().length === 0, ranged.headers.getSetCookie());
+  const whole = await alice.req("GET", dv.urls.file);
+  check("full request → 200, whole file", whole.status === 200 && Buffer.from(await whole.arrayBuffer()).length === clipBytes.length);
+  check("multi-range refused", (await alice.req("GET", dv.urls.file, undefined, { range: "bytes=0-1,5-6" })).status === 416);
+  const poster = await alice.req("GET", dv.urls.poster);
+  check("poster proxied as image/jpeg", poster.status === 200 && poster.headers.get("content-type") === "image/jpeg" && poster.headers.get("x-content-type-options") === "nosniff");
+  check("signed-out can't stream it", (await anon.req("GET", dv.urls.file)).status === 401);
+  check("bob can't stream alice's private Drive video", (await bob.req("GET", dv.urls.file, undefined, { range: "bytes=0-9" })).status === 404);
+  const dNote = await alice.mutate("annotations.create", { videoId: dv.id, startMs: 6000, endMs: 60_000, x: 0.5, y: 0.5, body: "drive note" });
+  check("annotate Drive video; span clamped to Drive duration", dNote.status === 200 && dNote.data?.endMs === 8000, dNote.data ?? dNote.error);
+  check("publish Drive video", (await alice.mutate("videos.update", { id: dv.id, visibility: "public" })).status === 200);
+  check("bob streams it after publish (owner's Drive, not bob's)", (await bob.req("GET", dv.urls.file, undefined, { range: "bytes=0-9" })).status === 206);
+  check("bob annotates published Drive video", (await bob.mutate("annotations.create", { videoId: dv.id, startMs: 1000, endMs: 4000, x: 0.2, y: 0.3, body: "bob on drive" })).status === 200);
+  check("browse filter source=drive finds it", ((await bob.query("videos.browse", { source: "drive" })).data.items as any[]).some((v) => v.id === dv.id));
+
+  const lies = await alice.mutate("drive.addVideo", { fileId: "smokeDriveLies01" });
+  const liesRes = await alice.req("GET", `/media/${lies.data?.id}/file`);
+  check("HTML disguised as video is still served as video/mp4 + nosniff", liesRes.headers.get("content-type") === "video/mp4" && liesRes.headers.get("x-content-type-options") === "nosniff");
+  await liesRes.body?.cancel();
+
+  const gone = await alice.mutate("drive.addVideo", { fileId: "smokeDriveGone01" });
+  await writeFile(path.join(driveDir, "smokeDriveGone01.json"), "not json");
+  const goneRes = await alice.req("GET", `/media/${gone.data?.id}/file`, undefined, { range: "bytes=0-0" });
+  const goneBody = (await goneRes.json().catch(() => ({}))) as { error?: string };
+  check("file removed from Drive → clear error", goneRes.status === 404 && /no longer available/.test(goneBody.error ?? ""), { status: goneRes.status, goneBody });
+
+  for (const id of [dv.id, lies.data?.id, gone.data?.id]) if (id) await alice.mutate("videos.delete", { id });
+  check("deleting leaves the Drive file alone", (await readFile(path.join(driveDir, `${clipId}.bin`))).length === clipBytes.length);
+  check("deleted Drive video no longer streams", (await alice.req("GET", dv.urls.file)).status === 404);
+}
+
 console.log("Delete + accounting");
 const usedBefore = (await alice.query("me")).data.usedBytes;
 check("delete video", (await alice.mutate("videos.delete", { id: vid })).status === 200);

@@ -81,7 +81,13 @@ function shutdown(code = 0) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-const devEnv = { NODE_ENV: "development", DEV_LOGIN: "1", BASE_URL: "http://localhost:5173" };
+const devEnv = {
+  NODE_ENV: "development",
+  DEV_LOGIN: "1",
+  BASE_URL: "http://localhost:5173",
+  // Google Drive source: a local mock unless real Picker credentials are configured.
+  DRIVE_MOCK: process.env.DRIVE_MOCK ?? (process.env.GOOGLE_PICKER_API_KEY ? "0" : "1"),
+};
 
 await new Promise((resolve) => {
   start("postgres", process.execPath, [tsxCli, "packages/db/src/dev-postgres.ts"], {

@@ -28,7 +28,8 @@ export interface MediaClock {
 }
 
 /**
- * Attaches HLS (hls.js, or native on Safari) and exposes a unified clock.
+ * Attaches HLS (hls.js, or native on Safari) or, for `progressive` sources (Google Drive
+ * files streamed through /media), a plain src; and exposes a unified clock.
  * VOD time = currentTime. Live time = wall clock of the current frame (EXT-X-PROGRAM-DATE-TIME,
  * the server's clock) minus the stream's start, so every viewer agrees on annotation times
  * regardless of their own clock or latency.
@@ -36,7 +37,14 @@ export interface MediaClock {
 export function useMediaClock(
   videoRef: RefObject<HTMLVideoElement | null>,
   src: string | null,
-  opts: { live: boolean; startedAt: string | null; durationMs: number | null },
+  opts: {
+    live: boolean;
+    startedAt: string | null;
+    durationMs: number | null;
+    progressive?: boolean;
+    /** Progressive only: explain a playback failure (e.g. ask the server why). */
+    describeError?: () => Promise<string>;
+  },
 ): MediaClock {
   const hlsRef = useRef<Hls | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
@@ -47,6 +55,8 @@ export function useMediaClock(
   const [volume, setVol] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const startedAtMs = opts.startedAt ? new Date(opts.startedAt).getTime() : null;
+  const describeRef = useRef(opts.describeError);
+  describeRef.current = opts.describeError;
 
   const readNow = useCallback((): number | null => {
     const el = videoRef.current;
@@ -66,6 +76,24 @@ export function useMediaClock(
     const el = videoRef.current;
     if (!el || !src) return;
     setError(null);
+    if (opts.progressive) {
+      let cancelled = false;
+      const onError = () => {
+        const fallback = el.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || el.error?.code === MediaError.MEDIA_ERR_DECODE
+          ? "This browser can't play this video's format or codec."
+          : "Couldn't load the video.";
+        setError(fallback);
+        void describeRef.current?.().then((msg) => !cancelled && msg && setError(msg)).catch(() => {});
+      };
+      el.addEventListener("error", onError);
+      el.src = src;
+      return () => {
+        cancelled = true;
+        el.removeEventListener("error", onError);
+        el.removeAttribute("src");
+        el.load();
+      };
+    }
     if (Hls.isSupported()) {
       const hls = new Hls({
         lowLatencyMode: opts.live,
@@ -96,7 +124,7 @@ export function useMediaClock(
       };
     }
     setError("This browser can't play HLS video.");
-  }, [src, opts.live, videoRef]);
+  }, [src, opts.live, opts.progressive, videoRef]);
 
   // Tick the clock (~15 Hz while playing; on events otherwise).
   useEffect(() => {

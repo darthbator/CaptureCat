@@ -46,9 +46,10 @@ export function BrowsePage() {
           value={filters.source ?? ""}
           onChange={(e) => setFilters((f) => ({ ...f, source: (e.target.value || undefined) as BrowseInput["source"] }))}
         >
-          <option value="">Live & uploads</option>
+          <option value="">All sources</option>
           <option value="live">Live streams</option>
           <option value="upload">Uploads</option>
+          <option value="drive">Google Drive</option>
         </select>
         <select className={field} aria-label="Sort" value={filters.sort} onChange={(e) => setFilters((f) => ({ ...f, sort: e.target.value as BrowseInput["sort"] }))}>
           <option value="newest">Newest</option>

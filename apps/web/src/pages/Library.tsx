@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import Uppy from "@uppy/core";
 import Tus from "@uppy/tus";
 import { useEffect, useRef, useState } from "react";
+import { DriveImport } from "../components/DriveImport";
 import { Empty, PageTitle, QuotaBar, Spinner, VideoCard, VideoGrid } from "../components/ui";
 import { useTRPC } from "../lib";
 
@@ -133,9 +134,12 @@ export function LibraryPage() {
             </ul>
           )}
         </div>
-        <div className="rounded-xl border border-border bg-surface p-4 self-start">
-          {me.data && <QuotaBar quotaBytes={me.data.quotaBytes} usedBytes={me.data.usedBytes} />}
-          <p className="text-xs text-muted mt-3">New videos are private. Open one and make it public to put it in the feed.</p>
+        <div className="space-y-4 self-start">
+          <div className="rounded-xl border border-border bg-surface p-4">
+            {me.data && <QuotaBar quotaBytes={me.data.quotaBytes} usedBytes={me.data.usedBytes} />}
+            <p className="text-xs text-muted mt-3">New videos are private. Open one and make it public to put it in the feed.</p>
+          </div>
+          <DriveImport disabled={!me.data || me.data.suspended} />
         </div>
       </div>
 

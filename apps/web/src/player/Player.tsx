@@ -25,6 +25,17 @@ interface ComposerState extends Draft {
   manualEnd: boolean;
 }
 
+/** A progressive source failed: ask the media proxy why (e.g. the Drive file is gone). */
+async function describeFileError(url: string): Promise<string> {
+  const res = await fetch(url, { headers: { range: "bytes=0-0" } });
+  if (res.ok) {
+    await res.body?.cancel();
+    return "";
+  }
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  return body?.error ?? "Couldn't load the video.";
+}
+
 export function Player({ video }: { video: VideoDto }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
@@ -32,7 +43,14 @@ export function Player({ video }: { video: VideoDto }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const clock = useMediaClock(videoRef, video.urls.hls, { live, startedAt: video.startedAt, durationMs: video.durationMs });
+  const progressive = !video.urls.hls && !!video.urls.file;
+  const clock = useMediaClock(videoRef, video.urls.hls ?? video.urls.file, {
+    live,
+    startedAt: video.startedAt,
+    durationMs: video.durationMs,
+    progressive,
+    describeError: progressive && video.urls.file ? () => describeFileError(video.urls.file!) : undefined,
+  });
 
   const annotationsQuery = useQuery(trpc.annotations.list.queryOptions({ videoId: video.id }));
   const annotations = useMemo(() => annotationsQuery.data ?? [], [annotationsQuery.data]);

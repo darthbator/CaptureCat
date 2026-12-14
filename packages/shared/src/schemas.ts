@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ANNOTATION_BODY_MAX, MAX_DURATION_MS, MIN_DURATION_MS, VISIBILITIES } from "./constants.js";
+import { ANNOTATION_BODY_MAX, MAX_DURATION_MS, MIN_DURATION_MS, VIDEO_SOURCES, VISIBILITIES } from "./constants.js";
 
 const normalized = z.number().min(0).max(1);
 const ms = z.number().int().min(0);
@@ -40,7 +40,7 @@ export type VideoUpdateInput = z.infer<typeof videoUpdateInput>;
 export const browseInput = z.object({
   q: z.string().trim().max(200).optional(),
   ownerId: z.string().optional(),
-  source: z.enum(["live", "upload"]).optional(),
+  source: z.enum(VIDEO_SOURCES).optional(),
   hasAnnotations: z.boolean().optional(),
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),

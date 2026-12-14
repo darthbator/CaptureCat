@@ -9,8 +9,8 @@ Full design and rationale: `docs/ARCHITECTURE.md` (§9 = as-built differences + 
 unverified). Update it whenever a decision changes.
 
 ## Status
-Phases 0–4 are built and tested locally (unit, API smoke, Playwright E2E), and the Docker
-stack has been deployed and tested on a LAN server. Not yet verified: a real domain
+Phases 0–4 and the Google Drive source are built and tested locally (unit, API smoke, Playwright E2E), and the Docker
+stack has been deployed and tested on a LAN server. Not yet verified: Google Drive against real Google (mock only), a real domain
 (CADDY_MODE=public), real OAuth providers, Safari/iOS, OBS itself. Open questions: docs/ARCHITECTURE.md §8.
 Don't commit unless the user asks.
 
@@ -20,8 +20,8 @@ pnpm isn't installed globally: use `npx pnpm@10.34.9 <cmd>` (or install pnpm).
 - `npx pnpm@10.34.9 dev` = `node scripts/dev.mjs`: embedded Postgres (:5433, data .dev/pg),
   MediaMTX, API (:4000, DEV_LOGIN=1), worker, Vite (http://localhost:5173). Ctrl+C stops all.
 - `npx pnpm@10.34.9 seed`: idempotent dev users (needs Postgres running; `dev` starts it)
-- `npx pnpm@10.34.9 typecheck` · `npx pnpm@10.34.9 test` (19 unit tests, packages/shared)
-- `npx pnpm@10.34.9 test:smoke`: 50 API checks against the running dev stack (apps/api/test/smoke.ts)
+- `npx pnpm@10.34.9 typecheck` · `npx pnpm@10.34.9 test` (23 unit tests, packages/shared)
+- `npx pnpm@10.34.9 test:smoke`: 80 API checks against the running dev stack (apps/api/test/smoke.ts)
 - `npx pnpm@10.34.9 test:e2e`: Playwright (apps/web/e2e). Browsers live in node_modules:
   install with `PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install chromium` in apps/web.
 - `npx pnpm@10.34.9 db:generate`: new Drizzle migration after editing packages/db/src/schema.ts
@@ -120,6 +120,19 @@ pnpm isn't installed globally: use `npx pnpm@10.34.9 <cmd>` (or install pnpm).
   MediaMTX HLS + API listen on internal addresses only; the hook URL carries ?secret=.
 - Recording filenames are `%s-%f` (unix s + µs) under DATA_DIR/recordings/live/<channelId>/.
 - Live start/stop is detected by polling MediaMTX `/v3/paths/list` every 2 s (live/monitor.ts).
+
+## Google Drive source
+- `source=drive`: the file stays in the owner's Drive; `/media/<id>/file` streams it with the
+  OWNER's token (Range passthrough) after the usual canView check; `/media/<id>/poster` = Drive
+  thumbnail. No HLS, no sprite, no transcode, size_bytes 0 (no quota). Player uses `urls.file`.
+- Scope is `drive.file` only (Google Picker grants per file), via `linkSocial` from the Library
+  page. Never request drive or drive.readonly. Tokens: `getDriveToken()` in apps/api/src/drive.ts;
+  OAuth tokens are encrypted at rest (`account.encryptOAuthTokens`).
+- Proxy rules: file id only from the DB; Content-Type = stored whitelisted mime (never Drive's) +
+  nosniff + CSP sandbox; copy only Content-Length/Content-Range/Accept-Ranges; tokens sent only to
+  googleapis.com / *.googleusercontent.com. Deleting a video never touches the Drive file.
+- Env: GOOGLE_PICKER_API_KEY + GOOGLE_APP_ID (+ Google OAuth). Dev: DRIVE_MOCK=1 (pnpm dev default)
+  serves `.dev/data/mock-drive/<id>.json|.bin|.jpg` at /api/dev/mock-drive; UI takes a file id.
 
 ## Annotation rules
 - Times are integer ms offsets from video.started_at (first frame; uploads start at 0).

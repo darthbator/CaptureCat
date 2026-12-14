@@ -94,6 +94,13 @@ Both paths end in the same **Video** record and the same HLS output, so the play
 4. Output goes to `/data/media/<videoId>/{hls/, poster.jpg, sprite.jpg, thumbs.vtt}`.
 5. **Originals are deleted after successful processing:** the uploaded file, and for live streams the raw recording segments. If processing fails, the original stays (and counts toward quota) until the user retries or deletes the video. Re-processing later (e.g. a quality ladder after a GPU upgrade) works from the processed HLS copy.
 
+**Google Drive (third path: streamed, not stored)**
+1. A user clicks **Connect Google Drive** (Library page). Better Auth's `linkSocial` asks Google for **`drive.file` only** (plus `prompt=consent` so we get a refresh token). This scope covers only the files the user picks in **Google Picker**, never the rest of their Drive, and isn't a restricted scope, so Google's security assessment doesn't apply. Users who signed in with another provider can link Google if the email matches (Better Auth's default linking rule).
+2. The user picks files in Google Picker (browser; API key + app id from `/api/public-config`, OAuth token from the owner-only `drive.pickerToken` mutation). `drive.addVideo({ fileId })` checks the file with the user's own token (`files.get`). It accepts only `video/mp4`, `video/webm` and `video/quicktime`, because Drive files are **never transcoded**. It then creates a `Video` with `source=drive`, `status=ready`, `size_bytes=0` (no quota), and duration and size from Drive's `videoMediaMetadata`. Adding the same file twice returns the existing video.
+3. **Playback:** `/media/<videoId>/file` runs the usual `canView` check, then streams Drive's `alt=media` with the **owner's** token, forwarding one validated `Range`. The player sets `<video src>` directly (progressive, no hls.js). `/media/<videoId>/poster` proxies Drive's thumbnail. There's no hover sprite. If Drive hadn't finished processing at registration, the duration is filled in on a later play.
+4. **Security rules** (smoke-tested): file ids come only from our DB, so a viewer can't choose one. Tokens are only sent to googleapis.com and *.googleusercontent.com. The response `Content-Type` is the stored, whitelisted video type (never Drive's), with `nosniff`, `Content-Disposition: inline` and `CSP: sandbox`, so the proxy can't serve HTML from our origin. Only `Content-Length`, `Content-Range` and `Accept-Ranges` are copied from Drive. There's a per-viewer cap on concurrent streams (`DRIVE_MAX_STREAMS_PER_USER`, default 6). OAuth tokens are encrypted at rest (`account.encryptOAuthTokens`).
+5. **Sharing semantics:** publishing a Drive video lets every signed-in user watch it, even if the file isn't shared in Drive (the UI warns before publishing). If the owner deletes or loses the file, or revokes access, playback stops with "no longer available". Deleting the video here never touches the Drive file. All bandwidth goes through our server.
+
 **Playback:** HLS (fMP4/CMAF) for both live and recorded video, played through hls.js (Safari plays it natively). Single quality level only: without a GPU, a 1080/720/480 ladder would cost too much CPU. Revisit if hardware changes.
 
 **Storage quotas**
@@ -205,13 +212,14 @@ index annotations(video_id, start_ms)
 - **Worker network:** in Docker it sits on an `internal: true` network (database reachable, no internet), rather than "no network", because it needs Postgres. ffmpeg also runs with `-protocol_whitelist file` and a forced, whitelisted demuxer.
 - **One packaging job at a time** across both queues (a lock in the worker), since there's no GPU.
 - **Annotation counts** are denormalized on `video.annotation_count` (feed badges, "has annotations" filter, "most annotated" sort).
+- **Google Drive source** (§3) was added later. Development uses a **mock Drive** (`DRIVE_MOCK=1`, the `pnpm dev` default unless `GOOGLE_PICKER_API_KEY` is set; refused in production or without DEV_LOGIN). It's served by the API at `/api/dev/mock-drive` from `<DATA_DIR>/mock-drive/<id>.json|.bin|.jpg`. With the mock, the UI shows a file-id box instead of Google Picker.
 - **Dev login** is `POST /api/dev/login` (plus `GET/POST /api/dev/users`). It calls a Better Auth plugin endpoint internally; the plugin's own `/api/auth/dev/*` route is blocked from outside.
 - **Development needs no installs:** Postgres from `embedded-postgres` (npm), ffmpeg/ffprobe from `ffmpeg-static`/`@ffprobe-installer` (npm), MediaMTX downloaded into `tools/mediamtx/`, Playwright's Chromium in `node_modules`.
 
 **Verified on the dev machine:**
-- `pnpm test`: 19 unit tests (geometry/letterboxing, timing, live offsets, permissions, quota, schemas).
-- `pnpm test:smoke`: 50 end-to-end API checks against the running stack (login wall, dev login, Origin check, tus upload → HLS, remux and CPU-transcode paths, malicious playlist rejected, path traversal, private/public permissions, SSE, suspension, quota refusal, wrong stream key rejected, live HLS has `PROGRAM-DATE-TIME`, live annotation survives finalize, stream disconnected when quota is reached mid-broadcast with the partial recording kept, delete + quota accounting).
-- `pnpm test:e2e`: 4 Playwright browser tests (login redirect, dev login, two-user upload → publish → annotate → real-time → click-to-seek, live annotation without pausing → recording).
+- `pnpm test`: 23 unit tests (incl. Drive mime/id/scope helpers) (geometry/letterboxing, timing, live offsets, permissions, quota, schemas).
+- `pnpm test:smoke`: 80 end-to-end API checks (incl. 30 for the Drive proxy against the mock) against the running stack (login wall, dev login, Origin check, tus upload → HLS, remux and CPU-transcode paths, malicious playlist rejected, path traversal, private/public permissions, SSE, suspension, quota refusal, wrong stream key rejected, live HLS has `PROGRAM-DATE-TIME`, live annotation survives finalize, stream disconnected when quota is reached mid-broadcast with the partial recording kept, delete + quota accounting).
+- `pnpm test:e2e`: 5 Playwright browser tests (Drive: add → progressive playback → seek → annotate; login redirect, dev login, two-user upload → publish → annotate → real-time → click-to-seek, live annotation without pausing → recording).
 
 **Verified in Docker** (a LAN server, `CADDY_MODE=lan`, DOMAIN = LAN IP): images build; HTTPS via Caddy; login wall (401 on API/media/live/events); dev login absent (404); worker has no internet but reaches Postgres; wrong stream key rejected; RTMP → live video → MediaMTX HLS reachable only with internal credentials → finalized 720p recording (remux, poster, sprite, HLS) with the raw recording deleted; shared `/data` volume permissions correct.
 
@@ -220,4 +228,5 @@ First-deploy fixes: Caddy needed `CADDY_MODE=lan` (catch-all `https://` + `tls i
 **Not verified yet:**
 - Production on a **real domain** (`CADDY_MODE=public`, Let's Encrypt) and access from outside the LAN.
 - **Real OAuth providers** and the **mock OIDC** compose file: no OAuth apps are configured yet; all testing used dev login.
+- **Google Drive with real Google** (Picker, `linkSocial` with `drive.file`, token refresh, thumbnails, Drive's download rate limits): tested only against the mock Drive.
 - **Safari / iOS** playback (native HLS path, `getStartDate()` live clock) and OBS itself (tests push RTMP with ffmpeg).

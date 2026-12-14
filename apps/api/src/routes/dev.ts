@@ -1,9 +1,12 @@
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
 import { newId, user } from "@capturecat/db";
 import { asc } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { auth } from "../auth.js";
-import { config } from "../config.js";
+import { config, paths } from "../config.js";
 import { db } from "../db.js";
 import { sendFetchResponse } from "./auth.js";
 
@@ -60,5 +63,56 @@ export async function devRoutes(app: FastifyInstance): Promise<void> {
       }),
     );
     return sendFetchResponse(reply, response);
+  });
+
+  if (config.drive.mock) mockDriveRoutes(app);
+}
+
+/**
+ * DRIVE_MOCK=1: a stand-in for the Drive v3 endpoints the proxy uses, backed by
+ * <DATA_DIR>/mock-drive/<id>.json (metadata, as files.get returns it) and <id>.bin (bytes).
+ * Its Content-Type is deliberately wrong (text/html) so tests prove the proxy never forwards it.
+ */
+function mockDriveRoutes(app: FastifyInstance): void {
+  const ID = /^[A-Za-z0-9_-]{10,200}$/;
+  const authorized = (request: FastifyRequest) => request.headers.authorization === "Bearer mock-drive-token";
+
+  app.get<{ Params: { id: string }; Querystring: { alt?: string } }>(
+    "/api/dev/mock-drive/drive/v3/files/:id",
+    async (request, reply) => {
+      if (!authorized(request)) return reply.code(401).send({ error: { code: 401 } });
+      const { id } = request.params;
+      if (!ID.test(id)) return reply.code(404).send({ error: { code: 404 } });
+      const metaFile = path.join(paths.mockDrive, `${id}.json`);
+      const meta = await readFile(metaFile, "utf8").then((t) => JSON.parse(t), () => null).catch(() => null);
+      if (!meta) return reply.code(404).send({ error: { code: 404, message: "File not found" } });
+      if (meta.forbidden) return reply.code(403).send({ error: { code: 403, errors: [{ reason: "insufficientFilePermissions" }] } });
+      if (request.query.alt !== "media") {
+        return { ...meta, id, thumbnailLink: `${config.drive.apiBase}/thumb/${id}=s220` };
+      }
+      const file = path.join(paths.mockDrive, `${id}.bin`);
+      const size = (await stat(file)).size;
+      reply.header("content-type", "text/html").header("set-cookie", "drive=leak").header("accept-ranges", "bytes");
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(request.headers.range ?? ""));
+      if (!m) return reply.header("content-length", size).send(createReadStream(file));
+      let start = m[1] ? Number(m[1]) : size - Number(m[2]);
+      let end = m[1] ? (m[2] ? Math.min(Number(m[2]), size - 1) : size - 1) : size - 1;
+      start = Math.max(0, start);
+      if (start >= size || start > end) return reply.code(416).header("content-range", `bytes */${size}`).send();
+      return reply
+        .code(206)
+        .header("content-range", `bytes ${start}-${end}/${size}`)
+        .header("content-length", end - start + 1)
+        .send(createReadStream(file, { start, end }));
+    },
+  );
+
+  app.get<{ Params: { name: string } }>("/api/dev/mock-drive/thumb/:name", async (request, reply) => {
+    if (!authorized(request)) return reply.code(401).send();
+    const id = request.params.name.replace(/=s\d+$/, "");
+    if (!ID.test(id)) return reply.code(404).send();
+    const buf = await readFile(path.join(paths.mockDrive, `${id}.jpg`)).catch(() => null);
+    if (!buf) return reply.code(404).send();
+    return reply.header("content-type", "text/html").send(buf);
   });
 }
